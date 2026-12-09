@@ -1,0 +1,48 @@
+{
+    "name": "eventium/sdk",
+    "description": "Official PHP client for the Eventium API.",
+    "type": "library",
+    "license": "Apache-2.0",
+    "homepage": "https://developer.eventium.ai/sdks/",
+    "authors": [
+        {
+            "name": "Titan Virtual Corp.",
+            "email": "info@titanvx.com",
+            "homepage": "https://www.eventium.ai/contact"
+        }
+    ],
+    "support": {
+        "docs": "https://developer.eventium.ai/sdks/",
+        "email": "info@titanvx.com"
+    },
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Eventium\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Eventium\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit --exclude-group live",
+        "lint": "find src tests examples -name '*.php' -print0 | xargs -0 -n1 php -l",
+        "test:parity": "EVENTIUM_SDK_PARITY_REQUIRED=1 phpunit --exclude-group live",
+        "test:live": "phpunit --group live"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

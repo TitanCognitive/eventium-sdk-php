@@ -1,0 +1,6 @@
+vendor/
+.phpunit.cache/
+tests/server/script.json
+tests/server/server.log
+phpunit.phar
+.phpunit.result.cache
