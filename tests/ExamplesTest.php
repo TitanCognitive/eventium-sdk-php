@@ -35,8 +35,15 @@ final class ExamplesTest extends TestCase
     {
         self::$port = self::freePort();
         $descriptors = [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['pipe', 'w']];
+        // `exec ` is load-bearing. proc_open() with a STRING command runs it
+        // through `sh -c`, so proc_terminate() below signals the SHELL and the
+        // `php -S` grandchild survives, orphaned, with the suite already green.
+        // Measured: the suite printed OK (76 tests, 1307 assertions) and the CI
+        // step still hung until the runner's 30m timeout killed it, because two
+        // leaked servers outlived it. `exec` replaces the shell with php, so the
+        // pid proc_terminate() signals IS the server.
         $command = sprintf(
-            '%s -S 127.0.0.1:%d %s',
+            'exec %s -S 127.0.0.1:%d %s',
             escapeshellarg(PHP_BINARY),
             self::$port,
             escapeshellarg(__DIR__ . '/server/router.php'),

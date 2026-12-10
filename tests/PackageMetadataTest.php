@@ -14,7 +14,7 @@
  * Packagist publishes whatever composer.json carried at the tag, and a tag
  * is not meant to move, so a wrong link is published for that version
  * forever. A package whose support link 404s is the same class of defect as
- * the `titanvx_sdk` example that named a package existing nowhere.
+ * the withdrawn example that named a package existing nowhere.
  *
  * So URLs are checked twice:
  *
@@ -260,7 +260,7 @@ final class PackageMetadataTest extends TestCase
     public function testTheReadmeDoesNotClaimThePackageIsInstallable(): void
     {
         // `composer require eventium/sdk` does not work yet, and a README
-        // that says it does is the `titanvx_sdk` defect in a new language.
+        // that says it does is that same defect in a new language.
         $readme = (string) file_get_contents(self::ROOT . '/README.md');
         self::assertStringContainsString('composer require eventium/sdk', $readme);
         self::assertStringContainsString(

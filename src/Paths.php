@@ -51,6 +51,9 @@ final class Paths
         'media_uploads_init' => '/api/media/uploads/init',
         'workspace_agent_selection' => '/api/workspaces/{workspace_id}/agent-selection',
         'workspace_memory_selection' => '/api/workspaces/{workspace_id}/memory-selection',
+        'dev_agent_models' => '/api/dev/agent/models',
+        'dev_agent_turn' => '/api/dev/agent/turn',
+        'developer_mcp_test_catalog' => '/api/developer/mcp-test/catalog',
     ];
 
     /**

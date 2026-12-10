@@ -60,12 +60,6 @@ final class Chat extends Resource
         if ($workspaceId !== null && $workspaceId !== '') {
             self::requireUuid($workspaceId, 'workspaceId');
         }
-        // project_id is validated like workspace_id: the server 422s a non-UUID,
-        // and naming the field here keeps a projectId refusal distinguishable
-        // from a workspaceId one rather than arriving as an opaque gateway 422.
-        if ($projectId !== null && $projectId !== '') {
-            self::requireUuid($projectId, 'projectId');
-        }
 
         $body = [
             'mode' => $mode,

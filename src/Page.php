@@ -38,6 +38,14 @@ final class Page
     public const COLLECTION_KEYS = [
         'items', 'data', 'results', 'threads', 'scopes', 'tools',
         'skills', 'endpoints', 'deliveries', 'events', 'listings', 'keys',
+        // api_key_scopes/models added 2026-12-02 with the 37/42 re-pin; appended, never inserted.
+        'api_key_scopes', 'models',
+        // access_overlays/privileged_grants added 2026-12-10 with the 2026-12-09.3 re-pin,
+        // by the same contract-DERIVED guard. CapabilityDocumentV1 grew both, so
+        // GET /api/me/capabilities returned [] from a 200 -- a caller cannot tell
+        // "no overlays" from "the SDK did not look". Four languages, four independent
+        // derivations, one defect.
+        'access_overlays', 'privileged_grants',
     ];
 
     /**

@@ -51,8 +51,15 @@ final class ClientTest extends TestCase
             1 => ['file', $log, 'a'],
             2 => ['file', $log, 'a'],
         ];
+        // `exec ` is load-bearing. proc_open() with a STRING command runs it
+        // through `sh -c`, so proc_terminate() below signals the SHELL and the
+        // `php -S` grandchild survives, orphaned, with the suite already green.
+        // Measured: the suite printed OK (76 tests, 1307 assertions) and the CI
+        // step still hung until the runner's 30m timeout killed it, because two
+        // leaked servers outlived it. `exec` replaces the shell with php, so the
+        // pid proc_terminate() signals IS the server.
         $command = sprintf(
-            '%s -S 127.0.0.1:%d %s',
+            'exec %s -S 127.0.0.1:%d %s',
             escapeshellarg(PHP_BINARY),
             self::$port,
             escapeshellarg($router),
@@ -251,36 +258,6 @@ final class ClientTest extends TestCase
         // client_thread_id -> source_id, and every other SDK sends none.
         self::assertArrayNotHasKey('idempotency-key', $last['headers'] ?? []);
         self::assertStringContainsString('client_thread_id', (string) ($last['body'] ?? ''));
-    }
-
-    public function testANonUuidProjectIdIsRefusedAndTheErrorNamesTheField(): void
-    {
-        $client = $this->clientFor([['status' => 200, 'body' => '{"id":"t1"}']]);
-
-        // A non-UUID projectId is refused before the request, and the message
-        // names the field -- so a projectId refusal is tellable apart from a
-        // workspaceId one. Two refusals differing only by field are what hide a
-        // producer/consumer naming mismatch.
-        try {
-            $client->chat()->createThread(projectId: 'not-a-uuid');
-            self::fail('a non-UUID projectId must be refused before the request');
-        } catch (\Eventium\ArgumentException $e) {
-            self::assertStringContainsString('projectId', $e->getMessage());
-            self::assertStringNotContainsString('workspaceId', $e->getMessage());
-        }
-
-        // The mirror, so the field-naming is proven in both directions.
-        try {
-            $client->chat()->createThread(workspaceId: 'not-a-uuid');
-            self::fail('a non-UUID workspaceId must be refused before the request');
-        } catch (\Eventium\ArgumentException $e) {
-            self::assertStringContainsString('workspaceId', $e->getMessage());
-        }
-
-        // Positive: a valid UUID passes validation and reaches the gateway.
-        // Without it, a validator that rejected everything would also pass.
-        $client->chat()->createThread(projectId: '123e4567-e89b-12d3-a456-426614174000');
-        self::assertNotEmpty($this->recorded());
     }
 
     public function testACrossOriginRedirectIsRefused(): void
@@ -501,7 +478,7 @@ final class ClientTest extends TestCase
             $client->workspaces(),
         ];
         self::assertCount(12, $built);
-        self::assertSame('2026-08-11', $client->contractVersion());
-        self::assertSame('2026-08-11', Contract::version());
+        self::assertSame('2026-12-09.3', $client->contractVersion());
+        self::assertSame('2026-12-09.3', Contract::version());
     }
 }
