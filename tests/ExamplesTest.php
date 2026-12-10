@@ -20,6 +20,7 @@ declare(strict_types=1);
 
 namespace Eventium\Tests;
 
+use Eventium\Contract;
 use PHPUnit\Framework\TestCase;
 
 final class ExamplesTest extends TestCase
@@ -139,7 +140,7 @@ final class ExamplesTest extends TestCase
         // it asked. Pinning the exact column layout makes this test fail on
         // a cosmetic change and pass on a behavioural one.
         self::assertStringContainsString('health: ok', $out);
-        self::assertStringContainsString('contract 2026-08-11', $out);
+        self::assertStringContainsString('contract ' . Contract::version(), $out);
         self::assertStringContainsString('gateway:', $out);
         $this->assertNoCredentialAnywhere($out, $err);
     }

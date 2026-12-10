@@ -58,7 +58,7 @@ final class Contract
         return self::$parsed;
     }
 
-    /** The contract's info.version, e.g. "2026-08-11". */
+    /** The contract's info.version, e.g. "2026-12-10.1". */
     public static function version(): string
     {
         $info = self::document()['info'] ?? null;
