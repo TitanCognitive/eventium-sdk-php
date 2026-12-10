@@ -30,7 +30,7 @@ use Eventium\Resources\Workspaces;
 
 final class Client
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.5';
 
     private readonly string $baseUrl;
 

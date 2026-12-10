@@ -257,21 +257,36 @@ final class PackageMetadataTest extends TestCase
         }
     }
 
-    public function testTheReadmeDoesNotClaimThePackageIsInstallable(): void
+    public function testTheReadmeDirectsTheReaderToTheRegistryForAvailability(): void
     {
-        // `composer require eventium/sdk` does not work yet, and a README
-        // that says it does is that same defect in a new language.
+        // A status LITERAL flips to wrong at the moment of success, which is
+        // the worst time to find it: this README asserted "Not yet" while
+        // Packagist was already serving v0.1.4. A registry POINTER plus the
+        // pre-release caveat is true before and after publication, so this
+        // asserts those and refuses the literal's return.
         $readme = (string) file_get_contents(self::ROOT . '/README.md');
         self::assertStringContainsString('composer require eventium/sdk', $readme);
-        self::assertStringContainsString(
+        self::assertStringContainsString('packagist.org/packages/eventium/sdk', $readme);
+        self::assertStringContainsString('pre-release', $readme);
+        self::assertStringNotContainsString(
             'Not yet',
             $readme,
-            'the README must say the package is not published while that is true',
+            'the package IS on Packagist; a README claiming otherwise is the same defect inverted',
         );
     }
 
-    public function testTheVersionIsConsistentBetweenTheClientAndTheChangelog(): void
+    public function testTheVersionMatchesTheNewestChangelogEntry(): void
     {
+        // The previous form of this test asserted only that the changelog
+        // CONTAINED an entry for Client::VERSION somewhere. That is satisfied
+        // forever by the first entry ever written, which is why `0.1.0`
+        // shipped unchanged inside the v0.1.1, v0.1.2, v0.1.3 and v0.1.4
+        // releases: every consumer sent `User-Agent: eventium-php/0.1.0`
+        // whatever they installed, and the guard was green the whole time.
+        // A release tag is not visible from inside the package, so the
+        // closest checkable proxy is the NEWEST released changelog heading --
+        // which makes "I added a changelog entry and forgot the bump", and
+        // "I bumped and forgot the entry", both a red suite.
         $client = (string) file_get_contents(self::ROOT . '/src/Client.php');
         self::assertSame(
             1,
@@ -281,10 +296,26 @@ final class PackageMetadataTest extends TestCase
         $version = $match[1];
 
         $changelog = (string) file_get_contents(self::ROOT . '/CHANGELOG.md');
-        self::assertStringContainsString(
-            '[' . $version . ']',
-            $changelog,
-            sprintf('the changelog has no entry for %s, which the client reports', $version),
+        self::assertSame(
+            1,
+            preg_match_all('/^## \[([^\]]+)\]/m', $changelog, $headings) > 0 ? 1 : 0,
+            'the changelog has no `## [version]` headings at all',
+        );
+        $released = array_values(array_filter(
+            $headings[1],
+            static fn (string $h): bool => strtolower($h) !== 'unreleased',
+        ));
+        self::assertNotEmpty($released, 'the changelog lists no released version');
+        self::assertSame(
+            $released[0],
+            $version,
+            sprintf(
+                'Client::VERSION is %s but the newest released changelog entry is %s; '
+                . 'a release that bumps one without the other ships a client that '
+                . 'misreports itself in every User-Agent',
+                $version,
+                $released[0],
+            ),
         );
     }
 

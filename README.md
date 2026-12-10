@@ -28,8 +28,9 @@ JSON is `ext-json`, and both ship with PHP.
 composer require eventium/sdk
 ```
 
-**Not yet.** The package is not published to Packagist, and no Eventium
-surface claims it is available. `0.1.0` is pre-release.
+See [packagist.org/packages/eventium/sdk](https://packagist.org/packages/eventium/sdk)
+for the versions currently available. `0.1.x` is pre-release: the API may
+change before `1.0`.
 
 ## What this covers
 
