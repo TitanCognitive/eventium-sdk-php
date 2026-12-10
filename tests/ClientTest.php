@@ -478,7 +478,7 @@ final class ClientTest extends TestCase
             $client->workspaces(),
         ];
         self::assertCount(12, $built);
-        self::assertSame('2026-12-09.3', $client->contractVersion());
-        self::assertSame('2026-12-09.3', Contract::version());
+        self::assertSame('2026-12-10.1', $client->contractVersion());
+        self::assertSame('2026-12-10.1', Contract::version());
     }
 }

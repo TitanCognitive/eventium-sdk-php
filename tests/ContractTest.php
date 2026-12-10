@@ -211,7 +211,7 @@ final class ContractTest extends TestCase
     {
         // 37 since 2026-12-02: the contract grew to 37 paths / 42 operations on 2026-12-02 (Developer Agent Gateway)
         self::assertCount(37, Contract::paths());
-        self::assertSame('2026-12-09.3', Contract::version());
+        self::assertSame('2026-12-10.1', Contract::version());
     }
 
     public function testNoProjectsOperationIsClaimed(): void
