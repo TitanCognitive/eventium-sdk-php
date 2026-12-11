@@ -190,6 +190,9 @@ final class ExamplesTest extends TestCase
         ]) . "\n";
 
         [$status, $out, $err] = $this->runExample('chat_stream.php', [
+            // TWO responses now: the example creates a thread before it
+            // streams, because a turn with no thread_id is a 422.
+            ['status' => 201, 'body' => '{"id":"11111111-1111-4111-8111-111111111111"}'],
             ['status' => 200, 'body' => $ndjson, 'contentType' => 'application/x-ndjson'],
         ], 'say hello');
 
@@ -212,6 +215,7 @@ final class ExamplesTest extends TestCase
         ]) . "\n";
 
         [$status, $out, $err] = $this->runExample('chat_stream.php', [
+            ['status' => 201, 'body' => '{"id":"11111111-1111-4111-8111-111111111111"}'],
             ['status' => 200, 'body' => $ndjson, 'contentType' => 'application/x-ndjson'],
         ], 'say hello');
 

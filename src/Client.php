@@ -30,7 +30,36 @@ use Eventium\Resources\Workspaces;
 
 final class Client
 {
-    public const VERSION = '0.1.5';
+    public const VERSION = '0.1.6';
+
+    /**
+     * Methods that cannot create an effect, so they need no idempotency key.
+     *
+     * Deliberately NOT Retry::isIdempotent()'s list, which also contains PUT
+     * and DELETE: those are idempotent but NOT safe, they do create effects,
+     * and the gateway's idempotency layer claims them like any other write.
+     *
+     * @var list<string>
+     */
+    public const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+    /**
+     * Mints an Idempotency-Key.
+     *
+     * A UUIDv4 from the OS entropy source, minted ONCE PER LOGICAL CALL and
+     * re-sent across this SDK's own retries, so a retried write is
+     * deduplicated by the gateway rather than applied twice.
+     */
+    public static function newIdempotencyKey(): string
+    {
+        return \Eventium\Resources\Resource::newUuid();
+    }
+
+    /** Whether $method can create an effect, and so needs a key. */
+    public static function needsIdempotencyKey(string $method): bool
+    {
+        return !in_array(strtoupper($method), self::SAFE_METHODS, true);
+    }
 
     private readonly string $baseUrl;
 
@@ -157,6 +186,37 @@ final class Client
     ): mixed {
         $url = $this->urlFor($path, $query);
 
+        // The caller's key and the key that goes on the wire are tracked
+        // SEPARATELY, and the distinction is load-bearing twice over.
+        //
+        // ON THE WIRE: every non-safe request carries one. The contract
+        // declares the header required on only five operations, but the
+        // gateway enforces it far more widely -- unified_chat's
+        // IdempotencyService::claim() takes `required: bool = True` and is
+        // called from dozens of handlers across chat, media, assets,
+        // resources, marketplace and the guest runtime. An SDK that
+        // implemented the contract exactly would still omit the header on
+        // paths that refuse without it, and would break again the day a new
+        // handler is added. The product's own web client takes this same
+        // approach and does not consult the contract at all: it sets the
+        // header on every non-GET/HEAD request, in all three transports.
+        //
+        // FOR RETRY: only a CALLER-SUPPLIED key unlocks the automatic replay
+        // of a non-idempotent request. A minted key must NOT, because the SDK
+        // minting one for every POST would otherwise silently switch on
+        // auto-retry for every write on every path -- including those where
+        // there is no evidence the server keeps a claim to deduplicate
+        // against, which makes the "safe replay" a genuine duplicate write.
+        // So the observable retry behaviour of this SDK is UNCHANGED by the
+        // header becoming unconditional. Only the header changed.
+        $callerKey = ($idempotencyKey !== null && $idempotencyKey !== '')
+            ? $idempotencyKey
+            : null;
+        $wireKey = $callerKey;
+        if ($wireKey === null && self::needsIdempotencyKey($method)) {
+            $wireKey = self::newIdempotencyKey();
+        }
+
         for ($attempt = 0; ; $attempt++) {
             $credential = $this->options->credentialHeader();
             $this->log(sprintf(
@@ -172,7 +232,7 @@ final class Client
             ));
 
             try {
-                return $this->perform($method, $url, $body, $idempotencyKey, $requestId);
+                return $this->perform($method, $url, $body, $wireKey, $requestId);
             } catch (ApiException | TransportException $failure) {
                 $stated = $failure instanceof ApiException
                     ? $failure->retryAfterSeconds
@@ -181,7 +241,9 @@ final class Client
                 if (!Retry::shouldRetry(
                     $failure,
                     $method,
-                    $idempotencyKey,
+                    // $callerKey, NOT $wireKey. A key this SDK minted is not
+                    // the caller accepting a replay; see the note above.
+                    $callerKey,
                     $attempt,
                     $this->options->maxRetries,
                 )) {

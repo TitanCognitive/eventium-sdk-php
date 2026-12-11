@@ -14,12 +14,20 @@ namespace Eventium\Resources;
 use Eventium\ApiException;
 use Eventium\ArgumentException;
 use Eventium\ChatStream;
+use Eventium\Client;
 use Eventium\Page;
 use Eventium\Paths;
 use Eventium\TransportException;
 
 final class Chat extends Resource
 {
+    /**
+     * The server's bound on message.content, measured from the handler.
+     *
+     * Content is TRIMMED and then length-checked, and empty is rejected.
+     */
+    public const MESSAGE_CONTENT_MAX = 10000;
+
     /**
      * GET /api/chat/threads.
      *
@@ -38,9 +46,33 @@ final class Chat extends Resource
      * creating a second one -- which is what makes a retried create safe.
      * One is minted when omitted.
      *
-     * No Idempotency-Key is sent, matching every other official SDK: the
-     * idempotency here is the gateway's, and an operation that retries in
-     * one language and not another is a portability trap.
+     * An Idempotency-Key IS sent. The comment that stood here until
+     * 2026-12-11 said the opposite -- "No Idempotency-Key is sent, matching
+     * every other official SDK: the idempotency here is the gateway's, and
+     * an operation that retries in one language and not another is a
+     * portability trap" -- and it is replaced rather than deleted because a
+     * false claim sitting beside corrected behaviour is worse than no
+     * comment at all.
+     *
+     * The reasoning was coherent and its premise was false. Measured against
+     * the deployed gateway on 2026-12-11:
+     *
+     *   POST /api/chat/threads, no Idempotency-Key -> 422 VALIDATION_FAILED,
+     *       details.field = "Idempotency-Key", "Idempotency-Key is required."
+     *   POST /api/chat/threads, with the header    -> 201, thread created
+     *
+     * So the header is not an optional optimisation this SDK was declining
+     * on portability grounds; without it the operation cannot succeed at
+     * all, in any language.
+     *
+     * The portability objection is RESOLVED rather than overridden. It was
+     * that a key present in one language unlocks automatic POST retry there
+     * and not elsewhere. Two things answer it: the key is minted once per
+     * logical call and re-sent across retries, so a replay is deduplicated
+     * server-side rather than applied twice; and a MINTED key deliberately
+     * does not unlock automatic retry at all -- only a caller-supplied one
+     * does (see Client::request). The retry asymmetry the comment warned
+     * about is therefore not created by this change.
      */
     public function createThread(
         ?string $mode = null,
@@ -49,6 +81,7 @@ final class Chat extends Resource
         ?string $workspaceId = null,
         ?string $projectId = null,
         ?string $channelId = null,
+        ?string $idempotencyKey = null,
     ): mixed {
         $mode ??= 'single';
         if (!in_array($mode, ['single', 'multi'], true)) {
@@ -62,6 +95,10 @@ final class Chat extends Resource
         }
 
         $body = [
+            // Pinned by the contract and deliberately NOT a caller argument:
+            // letting callers set it would let them send a version this SDK
+            // has not been tested against.
+            'schema_version' => '1.0',
             'mode' => $mode,
             'client_thread_id' => ($clientThreadId !== null && $clientThreadId !== '')
                 ? $clientThreadId
@@ -77,7 +114,58 @@ final class Chat extends Resource
                 $body[$key] = $value;
             }
         }
-        return $this->client->request('POST', Paths::of('chat_threads'), [], $body);
+        return $this->client->request(
+            'POST',
+            Paths::of('chat_threads'),
+            [],
+            $body,
+            // Caller value wins; Client::request mints one when this is null,
+            // which is what makes the operation reachable at all.
+            $idempotencyKey,
+        );
+    }
+
+    /**
+     * The thread object from a createThread() response, either shape.
+     *
+     * UNWRAP THE ENVELOPE. POST /api/chat/threads answers
+     * {"schema_version": "1.0", "thread": {...}}, measured on the live
+     * gateway, while GET /api/chat/threads yields bare thread objects inside
+     * `items`. Reading `['id']` off the top level of the 201 returns NULL
+     * from a perfectly successful create -- which is exactly what the java
+     * and kotlin SDKs did, handing back a null id on every success while
+     * nothing failed and so nothing reported it.
+     *
+     * This defect was MASKED by the other one: the same call omitted the
+     * contract-required Idempotency-Key and 422'd, so the response path was
+     * never reached. You cannot find a parsing bug on a request that never
+     * succeeds, which is why fixing the header revealed this.
+     *
+     * BOTH shapes are accepted rather than the enveloped one alone: the
+     * contract declares NO schema for that 201, so it cannot adjudicate which
+     * is canonical, and a client that understood only the envelope would
+     * break on the flat form several fixtures already return.
+     *
+     * @return array<string, mixed>
+     */
+    public static function threadFrom(mixed $response): array
+    {
+        if (!is_array($response)) {
+            return [];
+        }
+        $inner = $response['thread'] ?? null;
+        if (is_array($inner)) {
+            return $inner;
+        }
+        return $response;
+    }
+
+    /** The created thread's id, from either response shape, or ''. */
+    public static function threadIdFrom(mixed $response): string
+    {
+        $thread = self::threadFrom($response);
+        $id = $thread['id'] ?? $thread['thread_id'] ?? '';
+        return is_string($id) ? $id : '';
     }
 
     /**
@@ -86,27 +174,105 @@ final class Chat extends Resource
      * The HTTP status is checked before this returns, so an authentication
      * or entitlement failure throws here rather than yielding an empty
      * stream. Close the returned stream when done.
+     *
+     * REWRITTEN 2026-12-11, because every release through 0.1.0 built a body
+     * this operation rejects outright. The old body was ['message' => '<text>']
+     * plus an optional thread_id; measured against the deployed gateway that
+     * answers 422 VALIDATION_FAILED, "message must be an object.", and once
+     * that is fixed it names each further missing field in turn. The real
+     * required set is schema_version, thread_id, client_request_id, message
+     * (an OBJECT whose id is a UUID) and mode. Note that message.id is NOT
+     * surfaced at the top level of the published schema, so a reader of the
+     * contract alone would not know to send it.
+     *
+     * $mode is a DIFFERENT closed enum from thread creation's single/multi:
+     * auto, write or rule.
+     *
+     * $threadId is REQUIRED and has no default. It was optional through
+     * 0.1.0, which made the one-argument call printed in this SDK's own
+     * README construct a request that cannot succeed. Create a thread first
+     * and stream against its id.
+     *
+     * When RESUMING with $lastEventId, pass the SAME $clientRequestId you
+     * used for the original turn. An unknown value on reconnect makes the
+     * server dispatch a second execution instead of re-attaching to the
+     * first -- a silent duplicate run rather than a visible error.
      */
     public function stream(
         string $message,
-        ?string $threadId = null,
+        string $threadId,
         ?string $workspaceId = null,
         ?string $lastEventId = null,
+        string $mode = 'auto',
+        ?string $clientRequestId = null,
+        ?string $messageId = null,
+        ?string $idempotencyKey = null,
     ): ChatStream {
         self::requireText($message, 'message');
+        if (mb_strlen(trim($message)) > self::MESSAGE_CONTENT_MAX) {
+            // The server trims, then enforces this bound, then 422s. Naming
+            // the limit here turns that into a sentence the caller can act
+            // on. The constant is declared once rather than inlined, because
+            // an undeclared bound is how a caller discovers a limit from a
+            // failure.
+            throw new ArgumentException(sprintf(
+                'message must be at most %d characters after trimming, got %d.',
+                self::MESSAGE_CONTENT_MAX,
+                mb_strlen(trim($message)),
+            ));
+        }
+        self::requireUuid($threadId, 'threadId');
+        if (!in_array($mode, self::STREAM_MODES, true)) {
+            throw new ArgumentException(sprintf(
+                'mode must be one of "%s", got "%s".',
+                implode('", "', self::STREAM_MODES),
+                $mode,
+            ));
+        }
         if ($workspaceId !== null && $workspaceId !== '') {
             self::requireUuid($workspaceId, 'workspaceId');
         }
-
-        $body = ['message' => $message];
-        if ($threadId !== null && $threadId !== '') {
-            $body['thread_id'] = $threadId;
+        if ($clientRequestId !== null && $clientRequestId !== '') {
+            self::requireUuid($clientRequestId, 'clientRequestId');
         }
+        if ($messageId !== null && $messageId !== '') {
+            self::requireUuid($messageId, 'messageId');
+        }
+
+        $body = [
+            'schema_version' => '1.0',
+            'thread_id' => $threadId,
+            'client_request_id' => ($clientRequestId !== null && $clientRequestId !== '')
+                ? $clientRequestId
+                : self::newClientRequestId(),
+            'message' => [
+                'id' => ($messageId !== null && $messageId !== '')
+                    ? $messageId
+                    : self::newUuid(),
+                'content' => $message,
+            ],
+            'mode' => $mode,
+        ];
         if ($workspaceId !== null && $workspaceId !== '') {
+            // NOT a field of this operation's schema -- it belongs to thread
+            // creation. Forwarded unchanged because it was already being
+            // sent, and removing it would break a caller for no measured
+            // gain. Deliberately not described as a contract field.
             $body['workspace_id'] = $workspaceId;
         }
 
-        $headers = $this->client->headerLines('application/x-ndjson', null, null);
+        // POST /api/chat/stream is one of the five operations the contract
+        // marks Idempotency-Key REQUIRED, and this argument was hardcoded to
+        // null here, so no caller could supply one even knowing it was
+        // needed: the parameter was not merely unexposed, the plumbing was
+        // nailed shut. Caller value wins; otherwise one is minted.
+        $headers = $this->client->headerLines(
+            'application/x-ndjson',
+            ($idempotencyKey !== null && $idempotencyKey !== '')
+                ? $idempotencyKey
+                : Client::newIdempotencyKey(),
+            null,
+        );
         $headers[] = 'Content-Type: application/json';
         if ($lastEventId !== null && $lastEventId !== '') {
             $headers[] = 'Last-Event-ID: ' . $lastEventId;

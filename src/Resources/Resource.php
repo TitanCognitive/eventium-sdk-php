@@ -46,12 +46,44 @@ abstract class Resource
     }
 
     /**
+     * The `mode` enum of POST /api/chat/stream.
+     *
+     * A DIFFERENT closed set from thread creation's single/multi. Conflating
+     * the two sends "single" to an operation that accepts none of it.
+     *
+     * @var list<string>
+     */
+    public const STREAM_MODES = ['auto', 'write', 'rule'];
+
+    /**
+     * Mints a client_request_id for one streamed turn.
+     *
+     * This is the turn's DURABLE EXECUTION IDENTITY, not a trace id. The
+     * gateway uses it to decide whether an arriving request is a new turn or
+     * a reconnect to one already running, so a reconnect carrying an unknown
+     * value makes the server dispatch a SECOND execution rather than
+     * re-attaching to the first -- a silent duplicate run rather than a
+     * visible error. Mint it once per logical turn and re-send the same value
+     * when resuming.
+     */
+    protected static function newClientRequestId(): string
+    {
+        return self::newUuid();
+    }
+
+    /**
      * Mints a UUIDv4 from the OS entropy source.
      *
      * Not a uuid package: one function is not worth a dependency in a
      * library other people's projects must install.
      */
     protected static function newClientThreadId(): string
+    {
+        return self::newUuid();
+    }
+
+    /** Mints a UUIDv4 from the OS entropy source. */
+    public static function newUuid(): string
     {
         $bytes = random_bytes(16);
         $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40); // version 4

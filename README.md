@@ -122,13 +122,52 @@ on a transient failure unless the server itself said `retryable: true`: it
 may already have been applied, and a silent duplicate is worse than a
 visible error.
 
+### Idempotency-Key
+
+Every request that is not `GET`, `HEAD` or `OPTIONS` carries an
+`Idempotency-Key`. One is minted per logical call and re-sent across the
+SDK's own retries; pass your own to any write method if you need a retry to
+be safe across process boundaries, because a key you never saw cannot be
+deliberately re-sent. A caller-supplied value always wins over the minted
+one.
+
+This is not optional politeness: measured against the deployed gateway on
+2026-12-11, `POST /api/chat/threads` without the header answers `422
+VALIDATION_FAILED` with `details.field = "Idempotency-Key"`, and `201` with
+it. The header is sent on **every** non-safe request rather than only on the
+five operations the contract marks it required on, because the gateway
+enforces it considerably more widely than the contract declares it.
+
+A **minted** key deliberately does *not* make a non-idempotent request
+auto-retryable — only a key **you** supplied does. Otherwise every `POST` on
+every path would silently become replayable, including paths where there is
+no evidence the server keeps a claim to deduplicate against.
+
 ## Streaming chat
 
 `/api/chat/stream` is NDJSON, not SSE, and it carries failures *inside* a
 200: the status is sent before the first token exists.
 
+A turn belongs to a **thread**, so the thread comes first. `$threadId` is a
+required argument; through `0.1.0` it was optional, and the one-argument call
+this README used to print built a request the gateway rejects with `422`.
+
 ```php
-$stream = $client->chat()->stream('hello');
+$thread = $client->chat()->createThread();
+
+// Keep your own client_request_id if you intend to resume. See below.
+$clientRequestId = \Eventium\Resources\Resource::newUuid();
+
+$stream = $client->chat()->stream(
+    'hello',
+    // NOT $thread['id']: the 201 wraps the thread in
+    // {"schema_version":"1.0","thread":{...}}, so the top level has no `id`.
+    \Eventium\Resources\Chat::threadIdFrom($thread),
+    null,            // workspaceId
+    null,            // lastEventId
+    'auto',          // mode: auto, write or rule
+    $clientRequestId,
+);
 
 foreach ($stream->events() as $event) {
     echo $event->text();
@@ -139,6 +178,19 @@ if (!$stream->completed()) {
     fwrite(STDERR, "resume from {$stream->lastEventId()}\n");
 }
 ```
+
+`$mode` here is `auto`, `write` or `rule` — a **different** closed set from
+`createThread`'s `single`/`multi`.
+
+### Resuming sends the SAME client_request_id
+
+When you resume with a `lastEventId`, pass the **same** `clientRequestId` you
+used for the original turn. The gateway uses that value to decide whether an
+arriving request is a new turn or a reconnect to one already running, so a
+reconnect carrying an unknown value makes the server **dispatch a second
+execution** instead of re-attaching to the first. That is a silent duplicate
+run, not a visible error — which is why a caller that intends to resume mints
+the id itself rather than letting the SDK mint one it never sees.
 
 `events()` throws `StreamException` for an in-stream `error` event, for
 events out of sequence, and for a stream that ended without its terminal

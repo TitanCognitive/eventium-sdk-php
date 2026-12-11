@@ -248,15 +248,31 @@ final class ClientTest extends TestCase
         self::assertCount(2, $this->recorded(), 'A server statement permits a replay.');
     }
 
-    public function testAThreadCreateMintsAClientThreadIdNotAHeader(): void
+    public function testAThreadCreateMintsAClientThreadIdAndSendsTheHeader(): void
     {
+        // INVERTED 2026-12-11. This test asserted
+        // assertArrayNotHasKey('idempotency-key', ...) and was named
+        // ...NotAHeader, on the reasoning that "the idempotency is the
+        // gateway's, through client_thread_id -> source_id, and every other
+        // SDK sends none". It therefore ENCODED THE DEFECT AS THE
+        // EXPECTATION: it would have failed the fix and passed the bug, and
+        // it is the reason a green suite was not evidence of anything here.
+        // Measured against the deployed gateway, POST /api/chat/threads
+        // answers 422 VALIDATION_FAILED without the header.
+        //
+        // Both halves are now asserted, because the client_thread_id
+        // mechanism was real -- it was just never a substitute for the
+        // header the server requires.
         $client = $this->clientFor([['status' => 200, 'body' => '{"id":"t1"}']]);
         $client->chat()->createThread();
 
         $last = $this->recorded()[0] ?? [];
-        // No Idempotency-Key: the idempotency is the gateway's, through
-        // client_thread_id -> source_id, and every other SDK sends none.
-        self::assertArrayNotHasKey('idempotency-key', $last['headers'] ?? []);
+        self::assertArrayHasKey(
+            'idempotency-key',
+            $last['headers'] ?? [],
+            'POST /api/chat/threads is 422 VALIDATION_FAILED without this header',
+        );
+        self::assertNotSame('', trim((string) ($last['headers']['idempotency-key'] ?? '')));
         self::assertStringContainsString('client_thread_id', (string) ($last['body'] ?? ''));
     }
 
